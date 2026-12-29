@@ -1,0 +1,76 @@
+name: SepetRota APK Derle
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK kur
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle cache hazırla
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Android lisanslarını kabul et ve SDK 37 hazırla
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+
+      - name: İmzalama anahtarını (debug.keystore) hazırla
+        run: |
+          if [ -f "debug.keystore.base64" ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "debug.keystore.base64 dosyasından debug.keystore oluşturuldu."
+          elif [ ! -f "debug.keystore" ]; then
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=TR"
+            echo "Yeni debug.keystore oluşturuldu."
+          fi
+
+      - name: gradlew çalıştırma izni ver
+        run: chmod +x ./gradlew
+
+      - name: SepetRota APK dosyasını derle
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: APK dosyasını yeniden adlandır
+        run: cp app/build/outputs/apk/debug/app-debug.apk SepetRota.apk
+
+      - name: APK dosyasını GitHub Actions çıktısı olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: SepetRota-APK
+          path: SepetRota.apk
+          retention-days: 90
+
+      - name: Tek tıkla indirilebilir Release yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: SepetRota (Son Sürüm)
+          body: |
+            Telefona tek tıkla kurmak için aşağıdaki **SepetRota.apk** dosyasına dokunun.
+          files: SepetRota.apk
+          prerelease: false
+          make_latest: "true"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

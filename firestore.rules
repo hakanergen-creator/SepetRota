@@ -1,0 +1,357 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function authEmailLower() {
+      return (isSignedIn() && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 120 && val.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPriceSource(val) {
+      return val is string && (val == 'AI_ESTIMATE' || val == 'MANUAL' || val == 'MARKET_FIYATI');
+    }
+
+    function isValidOptionalPrice(data, priceKey, sourceKey) {
+      return (!(priceKey in data) || data[priceKey] == null || (data[priceKey] is number && data[priceKey] >= 0 && data[priceKey] <= 500000)) &&
+             (!(sourceKey in data) || data[sourceKey] == null || isValidPriceSource(data[sourceKey]));
+    }
+
+    function isValidStoreKey(val) {
+      return val is string && (val == 'pehlivanoglu' || val == 'gurmar' || val == 'migros' || val == 'macro' || val == 'carrefour');
+    }
+
+    function isValidFuelType(val) {
+      return val is string && (val == 'GASOLINE' || val == 'DIESEL' || val == 'LPG' || val == 'HYBRID' || val == 'ELECTRIC');
+    }
+
+    function isValidTrafficSlot(val) {
+      return val is string && (val == 'NOW' || val == 'MORNING' || val == 'MIDDAY' || val == 'RUSH_HOUR' || val == 'EVENING');
+    }
+
+    // --- Shared List Membership Helpers ---
+    function isSharedListMemberData(data) {
+      return isSignedIn() && (
+        request.auth.uid in data.memberUids ||
+        (authEmailLower() != '' && authEmailLower() in data.sharedEmails)
+      );
+    }
+
+    function isParentSharedListMember(listId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/sharedLists/$(listId)) &&
+        isSharedListMemberData(get(/databases/$(database)/documents/sharedLists/$(listId)).data);
+    }
+
+    // --- Entity Validators ---
+    function isValidUserProfile(data, emailKey) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             isValidEmail(data.email) && data.email == emailKey &&
+             (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 80)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShoppingList(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSharedList(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidEmail(data.ownerEmail) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.ownerUid in data.memberUids &&
+             data.sharedEmails is list && data.sharedEmails.size() <= 20 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShoppingItemCore(data, listIdExpected) {
+      return isValidId(data.listId) &&
+             (listIdExpected == null || data.listId == listIdExpected) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.quantity is number && data.quantity > 0 && data.quantity <= 10000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.checked is bool &&
+             isValidOptionalPrice(data, 'pehlivanogluPrice', 'pehlivanogluSource') &&
+             isValidOptionalPrice(data, 'gurmarPrice', 'gurmarSource') &&
+             isValidOptionalPrice(data, 'migrosPrice', 'migrosSource') &&
+             isValidOptionalPrice(data, 'macroPrice', 'macroSource') &&
+             isValidOptionalPrice(data, 'carrefourPrice', 'carrefourSource') &&
+             (!('updatedByEmail' in data) || data.updatedByEmail == null || (data.updatedByEmail is string && data.updatedByEmail.size() <= 120)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShoppingItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidShoppingItemCore(data, null);
+    }
+
+    function isValidSharedItemCreate(data, listId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidShoppingItemCore(data, listId);
+    }
+
+    function isValidSharedItemUpdate(data, listId) {
+      return data.userId is string && data.userId == existing().userId &&
+             data.listId == existing().listId &&
+             data.createdAt == existing().createdAt &&
+             isValidShoppingItemCore(data, listId);
+    }
+
+    function isValidPriceHistoryEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+             isValidStoreKey(data.storeKey) &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+             data.price is number && data.price >= 0 && data.price <= 500000 &&
+             isValidPriceSource(data.source) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidVehicleSettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             isValidFuelType(data.fuelType) &&
+             data.consumptionPer100Km is number && data.consumptionPer100Km > 0 && data.consumptionPer100Km <= 50 &&
+             data.fuelPricePerUnit is number && data.fuelPricePerUnit >= 0 && data.fuelPricePerUnit <= 500 &&
+             isValidTrafficSlot(data.trafficSlot) &&
+             (!('activeListId' in data) || data.activeListId == null || data.activeListId == '' || isValidId(data.activeListId)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Email Lookup Directory (Get-only, no enumeration!) ---
+    match /userProfiles/{emailKey} {
+      allow list: if false;
+      allow get: if isSignedIn() && isValidEmail(emailKey);
+
+      allow create, update: if isSignedIn() &&
+                               isValidEmail(emailKey) &&
+                               authEmailLower() != '' &&
+                               emailKey == authEmailLower() &&
+                               incoming().keys().hasAll(['uid', 'email', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['uid', 'email', 'displayName', 'updatedAt']) &&
+                               isValidUserProfile(incoming(), emailKey);
+
+      allow delete: if false;
+    }
+
+    // --- Collaborative Shared Shopping Lists ---
+    match /sharedLists/{listId} {
+      allow get: if isValidId(listId) && isSharedListMemberData(resource.data);
+      allow list: if isSignedIn() && isSharedListMemberData(resource.data);
+
+      allow create: if isSignedIn() &&
+                       isValidId(listId) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerEmail', 'name', 'memberUids', 'sharedEmails', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'name', 'memberUids', 'sharedEmails', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       (authEmailLower() == '' || incoming().ownerEmail == authEmailLower()) &&
+                       isValidSharedList(incoming());
+
+      // Three strictly scoped update paths:
+      // 1. Owner can rename list and manage memberUids / sharedEmails.
+      // 2. Active member can rename list / bump updatedAt.
+      // 3. Invited user (email in sharedEmails) can claim membership (add own uid) or leave.
+      allow update: if isSignedIn() &&
+                       isValidId(listId) &&
+                       isValidSharedList(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().ownerEmail == existing().ownerEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           request.auth.uid == existing().ownerUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'memberUids', 'sharedEmails', 'updatedAt'])
+                         ) ||
+                         (
+                           isSharedListMemberData(existing()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+                         ) ||
+                         (
+                           authEmailLower() != '' &&
+                           authEmailLower() in existing().sharedEmails &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1
+                         ) ||
+                         (
+                           request.auth.uid != existing().ownerUid &&
+                           isSharedListMemberData(existing()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'sharedEmails', 'updatedAt']) &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           (authEmailLower() == '' || !(authEmailLower() in incoming().sharedEmails))
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(listId) && existing().ownerUid == request.auth.uid;
+
+      match /items/{itemId} {
+        allow list: if isValidId(listId) && isParentSharedListMember(listId);
+        allow get: if isValidId(listId) && isValidId(itemId) && isParentSharedListMember(listId);
+
+        allow create: if isValidId(listId) &&
+                         isValidId(itemId) &&
+                         isParentSharedListMember(listId) &&
+                         incoming().keys().hasAll(['userId', 'listId', 'name', 'category', 'quantity', 'unit', 'checked', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'listId', 'name', 'category', 'quantity', 'unit', 'checked',
+                           'pehlivanogluPrice', 'pehlivanogluSource',
+                           'gurmarPrice', 'gurmarSource',
+                           'migrosPrice', 'migrosSource',
+                           'macroPrice', 'macroSource',
+                           'carrefourPrice', 'carrefourSource',
+                           'updatedByEmail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSharedItemCreate(incoming(), listId);
+
+        allow update: if isValidId(listId) &&
+                         isValidId(itemId) &&
+                         isParentSharedListMember(listId) &&
+                         isValidSharedItemUpdate(incoming(), listId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'category', 'quantity', 'unit', 'checked',
+                           'pehlivanogluPrice', 'pehlivanogluSource',
+                           'gurmarPrice', 'gurmarSource',
+                           'migrosPrice', 'migrosSource',
+                           'macroPrice', 'macroSource',
+                           'carrefourPrice', 'carrefourSource',
+                           'updatedByEmail',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(listId) && isValidId(itemId) && isParentSharedListMember(listId);
+      }
+    }
+
+    // --- User-Isolated Private Subcollections ---
+    match /users/{userId}/lists/{listId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(listId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(listId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'createdAt', 'updatedAt']) &&
+                       isValidShoppingList(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(listId) &&
+                       isValidShoppingList(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(listId);
+    }
+
+    match /users/{userId}/items/{itemId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(itemId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       incoming().keys().hasAll(['userId', 'listId', 'name', 'category', 'quantity', 'unit', 'checked', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'listId', 'name', 'category', 'quantity', 'unit', 'checked',
+                         'pehlivanogluPrice', 'pehlivanogluSource',
+                         'gurmarPrice', 'gurmarSource',
+                         'migrosPrice', 'migrosSource',
+                         'macroPrice', 'macroSource',
+                         'carrefourPrice', 'carrefourSource',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidShoppingItem(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(itemId) &&
+                       isValidShoppingItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().listId == existing().listId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'category', 'quantity', 'unit', 'checked',
+                         'pehlivanogluPrice', 'pehlivanogluSource',
+                         'gurmarPrice', 'gurmarSource',
+                         'migrosPrice', 'migrosSource',
+                         'macroPrice', 'macroSource',
+                         'carrefourPrice', 'carrefourSource',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(itemId);
+    }
+
+    match /users/{userId}/priceHistory/{entryId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(entryId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'itemName', 'storeKey', 'unit', 'price', 'source', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'itemName', 'storeKey', 'unit', 'price', 'source', 'createdAt']) &&
+                       isValidPriceHistoryEntry(incoming(), userId);
+
+      // Immutable price history log
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       incoming().keys().hasAll(['userId', 'fuelType', 'consumptionPer100Km', 'fuelPricePerUnit', 'trafficSlot', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fuelType', 'consumptionPer100Km', 'fuelPricePerUnit', 'trafficSlot', 'activeListId', 'createdAt', 'updatedAt']) &&
+                       isValidVehicleSettings(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidVehicleSettings(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fuelType', 'consumptionPer100Km', 'fuelPricePerUnit', 'trafficSlot', 'activeListId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+  }
+}

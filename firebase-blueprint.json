@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Email-keyed directory record allowing collaborators to look up whether an invited Google email has signed in to SepetRota.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID." },
+        "email": { "type": "string", "description": "Lowercase Google account email." },
+        "displayName": { "type": "string", "description": "Optional display name (0-80 chars)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "ShoppingList": {
+      "title": "ShoppingList",
+      "description": "User-owned private grocery shopping list synced via Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Display title of the shopping list (1-80 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "SharedShoppingList": {
+      "title": "SharedShoppingList",
+      "description": "Collaborative shopping list shared across invited Google accounts with real-time sync.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the list owner." },
+        "ownerEmail": { "type": "string", "description": "Lowercase email of the list owner." },
+        "name": { "type": "string", "description": "Display title of the shared list (1-80 chars)." },
+        "memberUids": { "type": "array", "items": { "type": "string" }, "description": "UIDs of active collaborators including owner." },
+        "sharedEmails": { "type": "array", "items": { "type": "string" }, "description": "Lowercase emails of invited collaborators." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerUid", "ownerEmail", "name", "memberUids", "sharedEmails", "createdAt", "updatedAt"]
+    },
+    "ShoppingItem": {
+      "title": "ShoppingItem",
+      "description": "Grocery item inside a private or shared shopping list with per-store unit prices and price sources.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the item creator." },
+        "listId": { "type": "string", "description": "Parent shopping list document ID." },
+        "name": { "type": "string", "description": "Product name (1-100 chars)." },
+        "category": { "type": "string", "description": "Category key." },
+        "quantity": { "type": "number", "description": "Requested quantity (> 0, <= 10000)." },
+        "unit": { "type": "string", "description": "Measurement unit (adet, kg, L, paket, etc.)." },
+        "checked": { "type": "boolean", "description": "Whether the item is marked bought." },
+        "pehlivanogluPrice": { "type": "number", "description": "Unit price at Pehlivanoğlu Atakent in TRY." },
+        "pehlivanogluSource": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "gurmarPrice": { "type": "number", "description": "Unit price at Gürmar Atakent in TRY." },
+        "gurmarSource": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "migrosPrice": { "type": "number", "description": "Unit price at Park Mavişehir MMM Migros in TRY." },
+        "migrosSource": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "macroPrice": { "type": "number", "description": "Unit price at Macrocenter MaviBahçe AVM in TRY." },
+        "macroSource": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "carrefourPrice": { "type": "number", "description": "Unit price at CarrefourSA in TRY." },
+        "carrefourSource": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "updatedByEmail": { "type": "string", "description": "Optional lowercase email of last editor on shared lists." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "listId", "name", "category", "quantity", "unit", "checked", "createdAt", "updatedAt"]
+    },
+    "PriceHistoryEntry": {
+      "title": "PriceHistoryEntry",
+      "description": "Immutable log entry recording a price update or AI estimate for a product at a store.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "itemName": { "type": "string", "description": "Product name (1-100 chars)." },
+        "storeKey": { "type": "string", "enum": ["pehlivanoglu", "gurmar", "migros", "macro", "carrefour"] },
+        "unit": { "type": "string", "description": "Measurement unit (1-20 chars)." },
+        "price": { "type": "number", "description": "Unit price in TRY." },
+        "source": { "type": "string", "enum": ["MARKET_FIYATI", "AI_ESTIMATE", "MANUAL"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "itemName", "storeKey", "unit", "price", "source", "createdAt"]
+    },
+    "VehicleSettings": {
+      "title": "VehicleSettings",
+      "description": "User vehicle fuel profile, traffic slot preference, and active list reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "fuelType": { "type": "string", "enum": ["GASOLINE", "DIESEL", "LPG", "HYBRID", "ELECTRIC"] },
+        "consumptionPer100Km": { "type": "number", "description": "Average fuel consumption per 100 km (> 0, <= 50)." },
+        "fuelPricePerUnit": { "type": "number", "description": "Fuel cost in TRY per liter or kWh (>= 0, <= 500)." },
+        "trafficSlot": { "type": "string", "enum": ["NOW", "MORNING", "MIDDAY", "RUSH_HOUR", "EVENING"] },
+        "activeListId": { "type": "string", "description": "Optional active shopping list document ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fuelType", "consumptionPer100Km", "fuelPricePerUnit", "trafficSlot", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{emailKey}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Get-only email directory for checking if an invited collaborator uses SepetRota."
+    },
+    "/sharedLists/{listId}": {
+      "schema": { "$ref": "#/entities/SharedShoppingList" },
+      "description": "Real-time shared shopping lists accessible only to owner and invited collaborators."
+    },
+    "/sharedLists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "Items belonging to a shared shopping list, readable and editable by all list members."
+    },
+    "/users/{userId}/lists/{listId}": {
+      "schema": { "$ref": "#/entities/ShoppingList" },
+      "description": "User-isolated private shopping lists."
+    },
+    "/users/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ShoppingItem" },
+      "description": "User-isolated grocery items with per-store pricing."
+    },
+    "/users/{userId}/priceHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/PriceHistoryEntry" },
+      "description": "User-isolated chronological price history log."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/VehicleSettings" },
+      "description": "User vehicle, fuel, and traffic preferences."
+    }
+  }
+}
